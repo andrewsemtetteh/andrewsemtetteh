@@ -1,4 +1,4 @@
-"""Draws the profile README graphics from public GitHub data. Standard library only.
+"""Draws the profile README graphics from GitHub data. Standard library only.
 
 Usage: GITHUB_TOKEN=... python scripts/build_profile.py
 Stops without writing anything if a request fails, so a bad run never replaces good graphics.
@@ -12,7 +12,10 @@ from pathlib import Path
 
 USER = "andrewsemtetteh"
 OUT = Path(__file__).resolve().parent.parent / "assets"
-PRIVATE = OUT.parent / "data" / "private-days.json"
+PRIVATE = OUT.parent / "data" / "private.json"
+# Private repos that may be named in public. Every other private repo is only ever called "private".
+NAMED = {"oraduku", "timer", "utilkits", "AshesiCreatives", "Pray", "sems", "magiccut", "MyPortfolio", "kodanse", "semsterapp", "Nottaflow", "vasemti"}
+PER_WINDOW, SHOWN = 5, 20  # commits per lit window, and buildings in the banner
 # Flutter generates these files for every project, so they are not counted as written code.
 GENERATED = {"C++", "CMake", "Swift", "C", "Kotlin", "Objective-C"}
 FONT = '-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif'
@@ -24,12 +27,6 @@ DARK = dict(name="dark", sky0="#050505", sky1="#34349a", panel="#0b0b0e", line="
             lang={"TypeScript": "#7c7cff", "JavaScript": "#ffd84d", "PHP": "#d08cff", "Dart": "#2fd6c3",
                   "Python": "#ff9f5a", "Jupyter Notebook": "#ff6b7d", "CSS": "#f48fd0", "HTML": "#ff7d4d",
                   "PLpgSQL": "#8bd17c"}, other="#8d94b8")
-LIGHT = dict(name="light", sky0="#ffffff", sky1="#c9c9ff", panel="#f8f9fd", line="#d9deec", fg="#151a33",
-             mute="#4f5875", wall="#ffffff", wall2="#eef2fb", off="#dfe5f2", ground="#c9d3e6", orb="#ffc24a",
-             accent="#4a4ae0",
-             lang={"TypeScript": "#5b5bf7", "JavaScript": "#d9a400", "PHP": "#a63fd0", "Dart": "#0b9c8c",
-                   "Python": "#e0701f", "Jupyter Notebook": "#dc3f55", "CSS": "#d1549f", "HTML": "#d9501e",
-                   "PLpgSQL": "#4b9a3a"}, other="#7a829c")
 
 
 def api(path, token=None):
@@ -56,36 +53,45 @@ def pages(path, token=None):
         n += 1
 
 
-def load():
-    repos = [r for r in pages(f"users/{USER}/repos") if not r["fork"] and r["name"] != USER]
-    def detail(r):
-        times = [datetime.fromisoformat(c["commit"]["author"]["date"].replace("Z", "+00:00"))
-                 for c in pages(f"repos/{USER}/{r['name']}/commits?author={USER}")]
-        return dict(name=r["name"], lang=r["language"], created=r["created_at"], pushed=r["pushed_at"],
-                    live=bool(r["homepage"]), times=times, bytes=api(f"repos/{USER}/{r['name']}/languages") or {})
+def detail(r, token=None):
+    times = [c["commit"]["author"]["date"] for c in pages(f"repos/{r['full_name']}/commits?author={USER}", token)]
+    return dict(name=r["name"], lang=r["language"], created=r["created_at"], pushed=r["pushed_at"], live=bool(r["homepage"]) and not r["private"],
+                private=r["private"], times=times, bytes=api(f"repos/{r['full_name']}/languages", token) or {})
+
+
+def fetch(repos, token=None):
     with ThreadPoolExecutor(8) as ex:
-        return [r for r in ex.map(detail, repos) if r["times"]]
+        return [r for r in ex.map(lambda r: detail(r, token), repos) if r["times"]]
 
 
-def private_days():
-    """Commits per day in private repos, for the contribution map. Only dates and counts are kept.
+def private_repos(public):
+    """Private repos: dates, languages and commit times, never code or messages.
 
-    PROFILE_TOKEN (a token that can read private repos) refreshes the saved counts.
-    Without it, or if it has expired, the saved counts are used.
+    PROFILE_TOKEN (a token that can read private repos) refreshes the saved file. Without it, or if it
+    has expired, the saved file is used. That file is public, so it only names repos the page shows.
     """
     token = os.environ.get("PROFILE_TOKEN")
     if token:
         try:
-            since = (datetime.now(timezone.utc) - timedelta(days=372)).strftime("%Y-%m-%dT00:00:00Z")
-            repos = [r["full_name"] for r in pages("user/repos?visibility=private", token) if r["pushed_at"] and r["pushed_at"] >= since]
-            with ThreadPoolExecutor(8) as ex:
-                found = ex.map(lambda n: pages(f"repos/{n}/commits?author={USER}&since={since}", token), repos)
-                shas = {c["sha"]: c["commit"]["author"]["date"][:10] for batch in found for c in batch}
+            found = fetch([r for r in pages("user/repos?visibility=private", token) if not r["fork"]], token)
+            both = public + found
+            shown = sorted(both, key=lambda r: -len(r["times"]))[:SHOWN] + sorted(both, key=lambda r: r["pushed"], reverse=True)[:7]
+            keep = {id(r) for r in shown if r["name"] in NAMED}
+            for r in found:
+                r["name"] = r["name"] if id(r) in keep else "private"
             PRIVATE.parent.mkdir(exist_ok=True)
-            PRIVATE.write_text(json.dumps(dict(sorted(Counter(shas.values()).items())), indent=0) + "\n", encoding="utf-8", newline="\n")
+            PRIVATE.write_text("[\n" + ",\n".join(json.dumps(r) for r in sorted(found, key=lambda r: r["created"])) + "\n]\n", encoding="utf-8", newline="\n")
         except OSError as e:  # the message is left out so logs never name a private repo
-            print("Could not refresh private counts, using saved ones:", type(e).__name__)
-    return json.loads(PRIVATE.read_text(encoding="utf-8")) if PRIVATE.exists() else {}
+            print("Could not refresh private repos, using saved data:", type(e).__name__)
+    return json.loads(PRIVATE.read_text(encoding="utf-8")) if PRIVATE.exists() else []
+
+
+def load():
+    public = fetch([r for r in pages(f"users/{USER}/repos") if not r["fork"] and r["name"] != USER])
+    repos = public + private_repos(public)
+    for r in repos:
+        r["times"] = [datetime.fromisoformat(d.replace("Z", "+00:00")) for d in r["times"]]
+    return repos
 
 
 def weather():
@@ -103,7 +109,6 @@ def weather():
 
 
 WEATHER = None
-HIDDEN = {}
 
 
 def text(x, y, s, size, fill, weight=400, anchor="start", extra=""):
@@ -123,10 +128,16 @@ def panel(w, h, t):
 def city(repos, t, phone=False):
     W, H, base = (640, 400, 372) if phone else (1200, 436, 376)
     side, orb = (40, 580) if phone else (90, 1090)
-    order = sorted(repos, key=lambda r: r["created"])
     newest = max(repos, key=lambda r: r["pushed"])
-    cols = lambda n: 1 if n <= 2 else 2 if n <= 8 else 3
-    widths = [cols(len(r["times"])) * 15 + 9 for r in order]
+    top = [r for r in sorted(repos, key=lambda r: -len(r["times"])) if r is not newest][:SHOWN - 1]
+    order = top[4:]
+    random.Random(5).shuffle(order)
+    for spot, r in zip((11, 13, 15, 6), top[:4]):
+        order.insert(spot, r)
+    order.append(newest)
+    lit = lambda r: math.ceil(len(r["times"]) / PER_WINDOW)
+    cols = lambda n: 1 if n <= 2 else 2 if n <= 8 else 3 if n <= 45 else math.ceil(n / 15)
+    widths = [cols(lit(r)) * 15 + 9 for r in order]
     gap = min(16, (W - side - sum(widths)) / max(1, len(order) - 1))
     k = 1.0
     if gap < 3:  # many repos: shrink the whole skyline to fit
@@ -161,16 +172,16 @@ def city(repos, t, phone=False):
     b.append(f'<g transform="translate({(W-span*k)/2:.1f} {base}) scale({k:.3f})">')
     x, i, ends = 0, 0, [-1e9, -1e9]
     for r, w in zip(order, widths):
-        n, c = len(r["times"]), cols(len(r["times"]))
-        shown = min(n, c * 12)
+        n, shown = len(r["times"]), lit(r)
+        c = cols(shown)
         floors = math.ceil(shown / c)
         h = floors * 17 + 12
         col = t["lang"].get(r["lang"], t["other"])
         b.append(f'<rect x="{x:.1f}" y="{-h}" width="{w}" height="{h}" fill="{t["wall"] if i%2 else t["wall2"]}"/><rect x="{x:.1f}" y="{-h}" width="{w}" height="3" fill="{col}"/>')
         for j in range(floors * c):
-            lit = j < shown
-            cls = f' class="t{(j*7+i)%4}"' if lit and (j * 5 + i) % 6 == 0 else ""
-            b.append(f'<rect{cls} x="{x+7+j%c*15:.1f}" y="{-(j//c)*17-18}" width="10" height="11" rx="1.5" fill="{col if lit else t["off"]}"/>')
+            on = j < shown
+            cls = f' class="t{(j*7+i)%4}"' if on and (j * 5 + i) % 6 == 0 else ""
+            b.append(f'<rect{cls} x="{x+7+j%c*15:.1f}" y="{-(j//c)*17-18}" width="10" height="11" rx="1.5" fill="{col if on else t["off"]}"/>')
         mid = x + w / 2
         if r is newest:
             m, top, jib = x + w + 5, -max(h + 46, 120), -72
@@ -178,8 +189,8 @@ def city(repos, t, phone=False):
                      f'<g class="hook" style="transform-origin:{m-48:.1f}px {top+14}px"><path d="M{m-48:.1f} {top+14}v20"/><rect x="{m-55:.1f}" y="{top+34}" width="14" height="9" fill="{t["accent"]}" stroke="none"/></g></g>')
             label = "now building: " + r["name"]
             right = min(m + 20 + len(label) * 4 / k, span + (W - span * k) / 2 / k - 14 / k)  # keep the label inside the picture
-            b.append(text(right, top - 12, label, round(20 / k) if phone else 16, t["accent"], 600, "end"))
-        if not phone and (n >= 12 or r is newest):
+            b.append(text(right, 21 / k if phone else top - 12, label, round(20 / k) if phone else 16, t["accent"], 600, "end"))
+        if not phone and r["name"] != "private":
             half = len(r["name"]) * 3.9 + 5
             row = 0 if mid - half > ends[0] else 1
             if mid - half > ends[row]:
@@ -204,18 +215,18 @@ def city(repos, t, phone=False):
         b.append(text(50, 168, sky, 17, t["fg"], 600, extra='class="m"'))
     if phone:
         b += [text(28, 66, "ANDREW SEM TETTEH", 44, "url(#nm)", 800), text(29, 100, "CREATIVE TECHNOLOGIST / BUILDER", 22, t["accent"], 600, extra='class="m"'),
-              text(29, 132, f"{len(repos)} repos (buildings), {total} commits (windows)", 22, t["mute"]), "</g>"]
+              text(29, 132, f"{len(repos)} repos, {total:,} commits", 22, t["mute"]), "</g>"]
     else:
         b += [text(48, 78, "ANDREW SEM TETTEH", 50, "url(#nm)", 800, extra='letter-spacing="-.5"'),
               text(50, 110, "CREATIVE TECHNOLOGIST / BUILDER / EXPLORER", 18, t["accent"], 600, extra='class="m"'),
-              text(50, 138, f"{len(repos)} repos, {total} commits. Each building is a repo, each lit window a commit.", 17, t["mute"]), "</g>"]
+              text(50, 138, f"{len(repos)} repos, {total:,} commits. One lit window per {PER_WINDOW} commits.", 17, t["mute"]), "</g>"]
     css = ("@keyframes tw{0%,100%{opacity:1}50%{opacity:.55}}" + "".join(f".t{q}{{animation:tw {3+q*1.3:.1f}s ease-in-out -{q*1.1:.1f}s infinite}}" for q in range(4)) +
            "@keyframes sw{0%,100%{transform:rotate(-7deg)}50%{transform:rotate(7deg)}}.hook{animation:sw 4s ease-in-out infinite}"
            "@keyframes dr{0%,100%{transform:translateX(-24px)}50%{transform:translateX(24px)}}.cloud{animation:dr 40s ease-in-out infinite}"
            "@keyframes ra{from{transform:translate(0,0)}to{transform:translate(-110px,400px)}}.rain{animation:ra 1s linear infinite}"
            "@keyframes bo{0%,91%,95%,100%{opacity:0}92%,94%,97%{opacity:.9}}.bolt{animation:bo 7s linear infinite}"
            "@keyframes sh{0%{opacity:0;transform:translate(120px,-44px)}4%{opacity:1}9%,100%{opacity:0;transform:translate(-160px,60px)}}.shoot{opacity:0;animation:sh 11s linear infinite}")
-    return svg(W, H, f"Andrew Sem Tetteh. A city skyline with one building for each of {len(repos)} repos and one lit window for each of {total} commits. Now building {newest['name']}.", "".join(b), css)
+    return svg(W, H, f"Andrew Sem Tetteh. A city skyline of the {SHOWN} busiest of {len(repos)} repos, with one lit window per {PER_WINDOW} commits, {total} commits in all. Now building {newest['name']}.", "".join(b), css)
 
 
 def languages(repos, t):
@@ -233,7 +244,7 @@ def languages(repos, t):
     share = [int(v) for v in raw]  # largest remainder, so the windows add up to exactly 100
     for q in sorted(range(len(raw)), key=lambda q: raw[q] - share[q], reverse=True)[:100 - sum(share)]:
         share[q] += 1
-    b = [panel(W, H, t), text(32, 52, "What it's built from", 25, t["fg"], 700), text(32, 80, "Each window is 1% of my public code", 18, t["mute"])]
+    b = [panel(W, H, t), text(32, 52, "What it's built from", 25, t["fg"], 700), text(32, 80, "Each window is 1% of my code", 18, t["mute"])]
     seq = [q for q, s in enumerate(share) for _ in range(s)]
     b.append(f'<rect x="32" y="104" width="266" height="294" rx="6" fill="{t["wall2"]}"/>')
     for j, q in enumerate(seq):
@@ -243,7 +254,7 @@ def languages(repos, t):
         y = 126 + q * 41
         b += [f'<rect x="324" y="{y-14}" width="16" height="17" rx="2.5" fill="{t["lang"].get(l, t["other"])}"/>',
               text(352, y, l.replace("Jupyter Notebook", "Jupyter"), 20, t["fg"], 500), text(568, y, f"{share[q]}%" if share[q] else "<1%", 20, t["mute"], 500, "end")]
-    return svg(W, H, "Languages by share of public code: " + ", ".join(f"{l} {s}%" for (l, _), s in zip(items, share)), "".join(b),
+    return svg(W, H, "Languages by share of code: " + ", ".join(f"{l} {s}%" for (l, _), s in zip(items, share)), "".join(b),
                "@keyframes tw{0%,100%{opacity:1}50%{opacity:.5}}.w0{animation:tw 4s ease-in-out infinite}.w3{animation:tw 5.5s ease-in-out -2s infinite}")
 
 
@@ -431,7 +442,6 @@ def snake(repos, t, phone=False):
     today = datetime.now(timezone.utc).date()
     start = today - timedelta(days=back + (today.weekday() + 1) % 7)  # weeks start on Sunday
     c = Counter(d.astimezone(timezone.utc).date() for r in repos for d in r["times"])
-    c.update({datetime.strptime(d, "%Y-%m-%d").date(): n for d, n in HIDDEN.items()})
     days = [start + timedelta(days=q) for q in range((today - start).days + 1)]
     total, active = sum(c[d] for d in days), sum(1 for d in days if c[d])
     best = run = 0
@@ -444,7 +454,7 @@ def snake(repos, t, phone=False):
     route = [pt(w, r if w % 2 == 0 else 6 - r) for w in range(weeks) for r in range(7)]
     path = "M" + "L".join(f"{x:.1f} {y:.1f}" for x, y in route)
     b = [panel(W, H, t), text(36, 52, f"{total} commits in the {period}", 30 if phone else 25, t["fg"], 700),
-         text(36 if phone else 1164, 84 if phone else 52, f"{active} active days, longest streak {best}" + (", private work included" if HIDDEN else ""), 22 if phone else 18, t["mute"], 400, "start" if phone else "end")]
+         text(36 if phone else 1164, 84 if phone else 52, f"{active} active days, longest streak {best}" + (", private work included" if any(r["private"] for r in repos) else ""), 22 if phone else 18, t["mute"], 400, "start" if phone else "end")]
     for q, d in enumerate(days):
         w, r = divmod(q, 7)
         x, y = pt(w, r)
@@ -463,9 +473,9 @@ def snake(repos, t, phone=False):
 
 
 if __name__ == "__main__":
-    data, WEATHER, HIDDEN = load(), weather(), private_days()
-    files = {f"{f.__name__}-{t['name']}{'-phone' if phone else ''}.svg": f(data, t, phone)
-             for f in (city, terminal, playing, records, activity, snake, pixel) for t in (DARK, LIGHT) for phone in (False, True)}
+    data, WEATHER = load(), weather()
+    files = {f"{f.__name__}{'-phone' if phone else ''}.svg": f(data, DARK, phone)
+             for f in (city, terminal, playing, records, activity, snake, pixel) for phone in (False, True)}
     OUT.mkdir(exist_ok=True)
     for n, s in files.items():
         (OUT / n).write_text(s, encoding="utf-8", newline="\n")

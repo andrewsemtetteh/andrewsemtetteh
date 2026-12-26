@@ -109,6 +109,7 @@ def weather():
 
 
 WEATHER = None
+JOINED = None  # when the GitHub account was created
 
 
 def text(x, y, s, size, fill, weight=400, anchor="start", extra=""):
@@ -327,13 +328,12 @@ def terminal(repos, t, phone=False):
                 langs[l] += n
     recent = sorted(repos, key=lambda r: r["pushed"], reverse=True)
     live = [r["name"] + "/" for r in repos if r["live"]]
-    first = min(d for r in repos for d in r["times"])
     lines = [("$", "whoami"), ("", "Andrew Sem Tetteh"),
              ("$", "cat role.txt"), ("", "builder and creative technologist"),
              ("$", "ls live-sites/"), ("a", "  ".join(live)),
              ("$", "git log --latest"), ("a", f'{recent[0]["name"]}, {datetime.fromisoformat(recent[0]["pushed"].replace("Z", "+00:00")):%d %b %Y}'),
              ("$", "languages --top 3"), ("", ", ".join(l for l, _ in langs.most_common(3))),
-             ("$", "uptime"), ("", f"committing since {first:%B %Y}")]
+             ("$", "uptime"), ("", f"on GitHub since {JOINED.day} {JOINED:%B %Y}")]
     H = 76 + len(lines) * lh + lh + 14
     if not phone:  # two columns on wide screens
         H = 76 + 7 * lh + 10
@@ -467,6 +467,7 @@ def snake(repos, t, phone=False):
 
 if __name__ == "__main__":
     data, WEATHER = load(), weather()
+    JOINED = datetime.fromisoformat(api(f"users/{USER}")["created_at"].replace("Z", "+00:00"))
     files = {f"{f.__name__}{'-phone' if phone else ''}.svg": f(data, DARK, phone)
              for f in (city, terminal, playing, records, activity, snake, pixel) for phone in (False, True)}
     OUT.mkdir(exist_ok=True)

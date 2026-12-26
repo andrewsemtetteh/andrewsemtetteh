@@ -2,7 +2,7 @@
 <picture><source media="(max-width: 600px)" srcset="assets/city-phone.svg"><img src="assets/city.svg" alt="Andrew Sem Tetteh. Creative technologist, builder, explorer. A city skyline with my busiest repos, with one lit window per five commits." width="100%"></picture>
 <br><br>
 <a href="https://github.com/andrewsemtetteh?tab=repositories"><img src="https://img.shields.io/badge/PROJECTS-5B5BF7?style=for-the-badge&logo=github&logoColor=FFFFFF" alt="Projects"></a>
-<a href="https://web-chi-peach-16.vercel.app"><img src="https://img.shields.io/badge/NOMI-0A0A0A?style=for-the-badge&logo=windows&logoColor=FFFFFF" alt="Nomi"></a>
+<a href="https://oraduku.com"><img src="https://img.shields.io/badge/OR%C3%80%20DUKU-0A0A0A?style=for-the-badge" alt="Orà duku"></a>
 <br><br>
 <img src="https://readme-typing-svg.demolab.com?font=Space+Mono&size=18&duration=2800&pause=900&color=7C7CFF&center=true&vCenter=true&width=800&height=50&lines=I+build+digital+things.;I+experiment+with+AI.;I+care+about+how+technology+feels.;I+turn+ideas+into+products.;Welcome+to+the+studio." alt="I build digital things. I experiment with AI. I care about how technology feels. I turn ideas into products. Welcome to the studio.">
 </div>

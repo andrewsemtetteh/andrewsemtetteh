@@ -13,6 +13,7 @@ from pathlib import Path
 USER = "andrewsemtetteh"
 OUT = Path(__file__).resolve().parent.parent / "assets"
 PRIVATE = OUT.parent / "data" / "private.json"
+OFFICIAL = OUT.parent / "data" / "contributions.json"
 # Private repos that may be named in public. Every other private repo is only ever called "private".
 NAMED = {"oraduku", "timer", "utilkits", "AshesiCreatives", "Pray", "sems", "magiccut", "MyPortfolio", "kodanse", "semsterapp", "Nottaflow", "vasemti"}
 PER_WINDOW, SHOWN = 5, 20  # commits per lit window, and buildings in the banner
@@ -73,25 +74,44 @@ def private_repos(public):
     token = os.environ.get("PROFILE_TOKEN")
     if token:
         try:
-            found = fetch([r for r in pages("user/repos?visibility=private", token) if not r["fork"]], token)
+            listed = pages("user/repos?visibility=private", token)
+            found = fetch([r for r in listed if not r["fork"]], token)
             both = public + found
             shown = sorted(both, key=lambda r: r["pushed"], reverse=True)[:7]  # the departures table
             keep = {id(r) for r in shown if r["name"] in NAMED}
             for r in found:
                 r["name"] = r["name"] if id(r) in keep else "private"
             PRIVATE.parent.mkdir(exist_ok=True)
-            PRIVATE.write_text("[\n" + ",\n".join(json.dumps(r) for r in sorted(found, key=lambda r: r["created"])) + "\n]\n", encoding="utf-8", newline="\n")
+            owned = sum(r["owner"]["login"] == USER for r in listed)
+            PRIVATE.write_text(f'{{"owned": {owned}, "repos": [\n' + ",\n".join(json.dumps(r) for r in sorted(found, key=lambda r: r["created"])) + "\n]}\n", encoding="utf-8", newline="\n")
         except OSError as e:  # the message is left out so logs never name a private repo
             print("Could not refresh private repos, using saved data:", type(e).__name__)
-    return json.loads(PRIVATE.read_text(encoding="utf-8")) if PRIVATE.exists() else []
+    return json.loads(PRIVATE.read_text(encoding="utf-8")) if PRIVATE.exists() else dict(owned=0, repos=[])
 
 
 def load():
     public = fetch([r for r in pages(f"users/{USER}/repos") if not r["fork"] and r["name"] != USER])
-    repos = public + private_repos(public)
+    private = private_repos(public)
+    repos = public + private["repos"]
     for r in repos:
         r["times"] = [datetime.fromisoformat(d.replace("Z", "+00:00")) for d in r["times"]]
-    return repos
+    return repos, private["owned"]
+
+
+def calendar():
+    """GitHub's own contributions per day. It reports zero while the profile is private, so the saved copy is used then."""
+    query = '{user(login:"%s"){contributionsCollection{contributionCalendar{weeks{contributionDays{date contributionCount}}}}}}' % USER
+    try:
+        req = urllib.request.Request("https://api.github.com/graphql", data=json.dumps({"query": query}).encode(),
+                                     headers={"Authorization": "Bearer " + os.environ.get("GITHUB_TOKEN", ""), "User-Agent": "profile-readme"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            weeks = json.load(r)["data"]["user"]["contributionsCollection"]["contributionCalendar"]["weeks"]
+        days = {d["date"]: d["contributionCount"] for w in weeks for d in w["contributionDays"]}
+        if sum(days.values()):
+            OFFICIAL.write_text(json.dumps(days, indent=0) + "\n", encoding="utf-8", newline="\n")
+    except (OSError, KeyError, TypeError, ValueError):
+        pass
+    return json.loads(OFFICIAL.read_text(encoding="utf-8")) if OFFICIAL.exists() else {}
 
 
 def weather():
@@ -109,6 +129,8 @@ def weather():
 
 
 WEATHER = None
+REPO_COUNT = 0  # repos the account owns, the same number GitHub shows
+CALENDAR = {}  # contributions per day as counted by GitHub, when available
 JOINED = None  # when the GitHub account was created
 
 
@@ -209,18 +231,18 @@ def city(repos, t, phone=False):
         b.append(text(50, 168, sky, 17, t["fg"], 600, extra='class="m"'))
     if phone:
         b += [text(28, 66, "ANDREW SEM TETTEH", 44, "url(#nm)", 800), text(29, 100, "CREATIVE TECHNOLOGIST / BUILDER", 22, t["accent"], 600, extra='class="m"'),
-              text(29, 132, f"{len(repos)} repos, {total:,} commits", 22, t["mute"]), "</g>"]
+              text(29, 132, f"{REPO_COUNT} repos, {total:,} commits", 22, t["mute"]), "</g>"]
     else:
         b += [text(48, 78, "ANDREW SEM TETTEH", 50, "url(#nm)", 800, extra='letter-spacing="-.5"'),
               text(50, 110, "CREATIVE TECHNOLOGIST / BUILDER / EXPLORER", 18, t["accent"], 600, extra='class="m"'),
-              text(50, 138, f"{len(repos)} repos, {total:,} commits. One lit window per {PER_WINDOW} commits.", 17, t["mute"]), "</g>"]
+              text(50, 138, f"{REPO_COUNT} repos, {total:,} commits. One lit window per {PER_WINDOW} commits.", 17, t["mute"]), "</g>"]
     css = ("@keyframes tw{0%,100%{opacity:1}50%{opacity:.55}}" + "".join(f".t{q}{{animation:tw {3+q*1.3:.1f}s ease-in-out -{q*1.1:.1f}s infinite}}" for q in range(4)) +
            "@keyframes sw{0%,100%{transform:rotate(-7deg)}50%{transform:rotate(7deg)}}.hook{animation:sw 4s ease-in-out infinite}"
            "@keyframes dr{0%,100%{transform:translateX(-24px)}50%{transform:translateX(24px)}}.cloud{animation:dr 40s ease-in-out infinite}"
            "@keyframes ra{from{transform:translate(0,0)}to{transform:translate(-110px,400px)}}.rain{animation:ra 1s linear infinite}"
            "@keyframes bo{0%,91%,95%,100%{opacity:0}92%,94%,97%{opacity:.9}}.bolt{animation:bo 7s linear infinite}"
            "@keyframes sh{0%{opacity:0;transform:translate(120px,-44px)}4%{opacity:1}9%,100%{opacity:0;transform:translate(-160px,60px)}}.shoot{opacity:0;animation:sh 11s linear infinite}")
-    return svg(W, H, f"Andrew Sem Tetteh. A city skyline of the {SHOWN} busiest of {len(repos)} repos, with one lit window per {PER_WINDOW} commits, {total} commits in all. Now building {newest['name']}.", "".join(b), css)
+    return svg(W, H, f"Andrew Sem Tetteh. A city skyline of the {SHOWN} busiest of {REPO_COUNT} repos, with one lit window per {PER_WINDOW} commits, {total} commits in all. Now building {newest['name']}.", "".join(b), css)
 
 
 def languages(repos, t):
@@ -435,6 +457,12 @@ def snake(repos, t, phone=False):
     today = datetime.now(timezone.utc).date()
     start = today - timedelta(days=back + (today.weekday() + 1) % 7)  # weeks start on Sunday
     c = Counter(d.astimezone(timezone.utc).date() for r in repos for d in r["times"])
+    last = max(CALENDAR, default="")
+    for d in list(c):  # GitHub's numbers win for every day they cover
+        if d.isoformat() <= last:
+            del c[d]
+    c.update({datetime.strptime(d, "%Y-%m-%d").date(): n for d, n in CALENDAR.items()})
+    noun = "contributions" if CALENDAR else "commits"
     days = [start + timedelta(days=q) for q in range((today - start).days + 1)]
     total, active = sum(c[d] for d in days), sum(1 for d in days if c[d])
     best = run = 0
@@ -446,8 +474,8 @@ def snake(repos, t, phone=False):
     pt = lambda w, r: (x0 + w * step + 8, y0 + r * step + 8)
     route = [pt(w, r if w % 2 == 0 else 6 - r) for w in range(weeks) for r in range(7)]
     path = "M" + "L".join(f"{x:.1f} {y:.1f}" for x, y in route)
-    b = [panel(W, H, t), text(36, 52, f"{total} commits in the {period}", 30 if phone else 25, t["fg"], 700),
-         text(36 if phone else 1164, 84 if phone else 52, f"{active} active days, longest streak {best}" + (", private work included" if any(r["private"] for r in repos) else ""), 22 if phone else 18, t["mute"], 400, "start" if phone else "end")]
+    b = [panel(W, H, t), text(36, 52, f"{total} {noun} in the {period}", 30 if phone else 25, t["fg"], 700),
+         text(36 if phone else 1164, 84 if phone else 52, f"{active} active days, longest streak {best}" + (", private work included" if not CALENDAR and any(r["private"] for r in repos) else ""), 22 if phone else 18, t["mute"], 400, "start" if phone else "end")]
     for q, d in enumerate(days):
         w, r = divmod(q, 7)
         x, y = pt(w, r)
@@ -460,17 +488,18 @@ def snake(repos, t, phone=False):
     for q in range(5, -1, -1):
         z = 8.5 - q * .8
         b.append(f'<rect class="s" style="animation-delay:{q*.16:.2f}s" x="{-z}" y="{-z}" width="{2*z}" height="{2*z}" rx="5" fill="{t["fg"]}" opacity="{1-q*.13:.2f}"/>')
-    return svg(W, H, f"{total} commits in the {period} on {active} active days, longest streak {best} days. A snake eats each day with commits.", "".join(b),
+    return svg(W, H, f"{total} {noun} in the {period} on {active} active days, longest streak {best} days. A snake eats each active day.", "".join(b),
                f'.s{{offset-path:path("{path}");offset-rotate:0deg;animation:go {secs}s linear infinite backwards}}@keyframes go{{from{{offset-distance:0%}}to{{offset-distance:100%}}}}'
                f".e{{animation:eat {secs}s linear infinite}}@keyframes eat{{0%{{opacity:0}}35%{{opacity:0}}42%,100%{{opacity:1}}}}")
 
 
 if __name__ == "__main__":
-    data, WEATHER = load(), weather()
-    JOINED = datetime.fromisoformat(api(f"users/{USER}")["created_at"].replace("Z", "+00:00"))
+    (data, owned), WEATHER, CALENDAR, me = load(), weather(), calendar(), api(f"users/{USER}")
+    REPO_COUNT = me["public_repos"] + owned
+    JOINED = datetime.fromisoformat(me["created_at"].replace("Z", "+00:00"))
     files = {f"{f.__name__}{'-phone' if phone else ''}.svg": f(data, DARK, phone)
              for f in (city, terminal, playing, records, activity, snake, pixel) for phone in (False, True)}
     OUT.mkdir(exist_ok=True)
     for n, s in files.items():
         (OUT / n).write_text(s, encoding="utf-8", newline="\n")
-    print(f"{len(data)} repos, {sum(len(r['times']) for r in data)} commits, {len(files)} files")
+    print(f"{REPO_COUNT} repos, {sum(len(r['times']) for r in data)} commits, {len(files)} files")

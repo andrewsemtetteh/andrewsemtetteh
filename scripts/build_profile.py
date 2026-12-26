@@ -75,7 +75,7 @@ def private_repos(public):
         try:
             found = fetch([r for r in pages("user/repos?visibility=private", token) if not r["fork"]], token)
             both = public + found
-            shown = sorted(both, key=lambda r: -len(r["times"]))[:SHOWN] + sorted(both, key=lambda r: r["pushed"], reverse=True)[:7]
+            shown = sorted(both, key=lambda r: r["pushed"], reverse=True)[:7]  # the departures table
             keep = {id(r) for r in shown if r["name"] in NAMED}
             for r in found:
                 r["name"] = r["name"] if id(r) in keep else "private"
@@ -126,7 +126,7 @@ def panel(w, h, t):
 
 
 def city(repos, t, phone=False):
-    W, H, base = (640, 400, 372) if phone else (1200, 436, 376)
+    W, H, base = (640, 400, 372) if phone else (1200, 404, 376)
     side, orb = (40, 580) if phone else (90, 1090)
     newest = max(repos, key=lambda r: r["pushed"])
     top = [r for r in sorted(repos, key=lambda r: -len(r["times"])) if r is not newest][:SHOWN - 1]
@@ -170,7 +170,7 @@ def city(repos, t, phone=False):
         b.append(f'<g class="cloud" style="animation-delay:-{i*9}s" fill="{"#8c8fc4" if dark else "#ffffff"}" opacity="{.5 if dark else .92}"><rect x="{x}" y="{y}" width="96" height="22" rx="11"/><circle cx="{x+36}" cy="{y}" r="17"/><circle cx="{x+60}" cy="{y+3}" r="13"/></g>')
     b.append(f'<rect y="{base}" width="{W}" height="{H-base}" fill="{t["ground"]}"/>')
     b.append(f'<g transform="translate({(W-span*k)/2:.1f} {base}) scale({k:.3f})">')
-    x, i, ends = 0, 0, [-1e9, -1e9]
+    x, i = 0, 0
     for r, w in zip(order, widths):
         n, shown = len(r["times"]), lit(r)
         c = cols(shown)
@@ -182,7 +182,6 @@ def city(repos, t, phone=False):
             on = j < shown
             cls = f' class="t{(j*7+i)%4}"' if on and (j * 5 + i) % 6 == 0 else ""
             b.append(f'<rect{cls} x="{x+7+j%c*15:.1f}" y="{-(j//c)*17-18}" width="10" height="11" rx="1.5" fill="{col if on else t["off"]}"/>')
-        mid = x + w / 2
         if r is newest:
             m, top, jib = x + w + 5, -max(h + 46, 120), -72
             b.append(f'<g stroke="{t["accent"]}" stroke-width="3" fill="none"><path d="M{m:.1f} 0V{top}M{m+20:.1f} {top+14}H{m+jib:.1f}M{m:.1f} {top}L{m+jib:.1f} {top+14}M{m:.1f} {top}L{m+20:.1f} {top+14}"/>'
@@ -190,12 +189,6 @@ def city(repos, t, phone=False):
             label = "now building: " + r["name"]
             right = min(m + 20 + len(label) * 4 / k, span + (W - span * k) / 2 / k - 14 / k)  # keep the label inside the picture
             b.append(text(right, 21 / k if phone else top - 12, label, round(20 / k) if phone else 16, t["accent"], 600, "end"))
-        if not phone and r["name"] != "private":
-            half = len(r["name"]) * 3.9 + 5
-            row = 0 if mid - half > ends[0] else 1
-            if mid - half > ends[row]:
-                ends[row] = mid + half
-                b.append(text(mid, 22 + row * 19, r["name"], 14, t["fg"], 500, "middle"))
         x += w + gap
         i += 1
     b.append("</g>")
